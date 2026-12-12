@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
 
@@ -6,8 +7,11 @@ const server = await createServer({ server: { middlewareMode: true, watch: null 
 after(() => server.close())
 
 const { getDailyBuild, getNextBuildMidnight } = await server.ssrLoadModule('/src/data/dailyBuild.ts')
-const { gameReducer, initialGame, makeScorecard } = await server.ssrLoadModule('/src/game.ts')
+const { ANSWER_MAX_LENGTH, ROUND_COUNT, gameReducer, initialGame, makeScorecard, scoreAnswer, tiers } = await server.ssrLoadModule('/src/game.ts')
 const { loadGame, saveGame } = await server.ssrLoadModule('/src/gameSave.ts')
+const bank = JSON.parse(readFileSync(new URL('../src/data/questionBank/FIRST-illion-answer-bank.json', import.meta.url), 'utf8'))
+const firstBuild = Date.parse(`${server.config.env.VITE_FIRST_BUILD_DATE?.trim() || '2026-12-11'}T12:00:00Z`)
+const dayMs = 86_400_000
 const midnight = Date.parse('2027-03-15T04:00:00Z')
 
 function storage() {
@@ -24,6 +28,92 @@ function browserStorage(t) {
   t.after(() => { delete globalThis.window })
   return window
 }
+
+function submit(state, value, now = state.startsAt) {
+  return gameReducer(state, { type: 'answer', deadline: state.deadline, now, value })
+}
+
+test('the daily rotation presents every bank prompt and scores every canonical answer and alias', () => {
+  const remaining = new Map(bank.questions.map((question) => [`answer-bank-${question.id}`, question]))
+  const days = bank.questions.length / ROUND_COUNT
+  assert.ok(Number.isInteger(days))
+  assert.equal(remaining.size, bank.questions.length)
+  assert.equal(tiers[bank.miss.points].name, bank.miss.tier)
+
+  for (let day = 0; day < days; day++) {
+    const now = firstBuild + day * dayMs
+    let state = gameReducer(initialGame, { type: 'start', now })
+    assert.equal(Number(state.day.number), day + 1)
+    assert.equal(state.day.prompts.length, ROUND_COUNT)
+
+    for (let round = 0; round < ROUND_COUNT; round++) {
+      assert.equal(state.screen, 'round')
+      const prompt = state.day.prompts[state.round]
+      const question = remaining.get(prompt.id)
+      assert.ok(question, `Question ${prompt.id} was missing from the bank or scheduled twice`)
+      remaining.delete(prompt.id)
+      assert.equal(prompt.text, question.prompt)
+      assert.equal(prompt.answers.length, question.answers.length)
+      assert.equal(scoreAnswer(prompt, 'qzxqzxqzxqzx000000000000').points, bank.miss.points)
+
+      for (const { answer, aliases, points, tier } of question.answers) {
+        assert.equal(tiers[points].name, tier)
+        for (const spelling of [answer, ...aliases]) {
+          assert.ok(spelling.length <= ANSWER_MAX_LENGTH, `Input is too long for question ${question.id}: ${spelling}`)
+          const scored = submit(state, spelling)
+          assert.equal(scored.screen, 'animation', `Question ${question.id} did not accept ${spelling}`)
+          assert.equal(scored.results[round].points, points, `Question ${question.id} scored ${spelling} incorrectly`)
+          assert.equal(scored.results[round].matched, answer)
+        }
+      }
+
+      const locked = submit(state, question.answers[0].answer)
+      const reveal = gameReducer(locked, { type: 'finish-animation' })
+      state = gameReducer(reveal, { type: 'next', now })
+    }
+    assert.equal(state.screen, 'recap')
+  }
+
+  assert.equal(remaining.size, 0)
+  const wrapped = getDailyBuild(firstBuild + days * dayMs)
+  assert.equal(Number(wrapped.number), days + 1)
+  assert.equal(wrapped.prompts, getDailyBuild(firstBuild).prompts)
+})
+
+test('the toolbox scores equivalent spellings and preserves retry, confirmation, and timeout behavior', () => {
+  const now = firstBuild
+  let state = gameReducer(initialGame, { type: 'start', now })
+  const toolboxRound = state.day.prompts.findIndex(({ id }) => id === 'answer-bank-15')
+  assert.ok(toolboxRound > 0)
+  assert.equal(scoreAnswer(state.day.prompts[state.round], 'hex key').points, 0)
+
+  while (state.round < toolboxRound) {
+    const locked = submit(state, state.day.prompts[state.round].answers[0].label)
+    const reveal = gameReducer(locked, { type: 'finish-animation' })
+    state = gameReducer(reveal, { type: 'next', now })
+  }
+  const prompt = state.day.prompts[state.round]
+  for (const spelling of ['Allen key', 'hex key', ' HÉX … ＫＥＹ! ']) {
+    assert.deepEqual(submit(state, spelling).results[toolboxRound], {
+      submitted: spelling.trim(), matched: 'Hex key set', points: 10, timedOut: false,
+    })
+  }
+  assert.equal(scoreAnswer(prompt, 'hex').points, 0)
+
+  const miss = submit(state, 'qzxqzxqzxqzx000000000000')
+  assert.equal(miss.screen, 'round')
+  assert.deepEqual(miss.feedback, { kind: 'retry' })
+  assert.equal(miss.deadline, state.deadline)
+  assert.equal(miss.results, state.results)
+
+  const correction = submit(miss, 'allen kye')
+  assert.deepEqual(correction.feedback, { kind: 'correction', spelling: 'Hex key set' })
+  assert.equal(correction.results, state.results)
+  assert.equal(submit(correction, correction.feedback.spelling).results[toolboxRound].points, 10)
+  assert.deepEqual(submit(miss, '', state.deadline).results[toolboxRound], {
+    submitted: '', matched: undefined, points: 0, timedOut: true,
+  })
+})
 
 test('Eastern midnight rollover handles both daylight saving changes', () => {
   assert.equal(getNextBuildMidnight(Date.parse('2027-03-14T05:00:00Z')), midnight)

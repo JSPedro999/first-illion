@@ -1,21 +1,22 @@
 import { getDailyBuild } from './data/dailyBuild'
-import { PROMPTS_PER_BUILD, answerScores, type DailyBuild, type Prompt } from './data/questionTypes'
+import { tierNames } from './data/questionBank'
+import { PROMPTS_PER_BUILD, answerScores, type Answer, type DailyBuild, type Prompt } from './data/questionTypes'
 
 export const ROUND_SECONDS = 15
 export const ROUND_COUNT = PROMPTS_PER_BUILD
 export const MAX_SCORE = ROUND_COUNT * 100
-export const ANSWER_MAX_LENGTH = 96
+export const ANSWER_MAX_LENGTH = 1024
 export const roundEntryMs = { start: 520, advance: 420 } as const
 export type RoundEntrance = keyof typeof roundEntryMs
 
 export const tiers = {
-  0: { name: 'Disabled', color: '#9db3ce', icon: 'stop', emoji: '⬛', detail: 'The clock ran out before you locked in an answer.' },
-  10: { name: 'Kitbot', color: '#87caff', icon: 'crate', emoji: '🟦', detail: 'The first answer most players think of.' },
-  15: { name: 'Too Clever', color: '#ffb254', icon: 'bolt', emoji: '🟧', detail: 'The obvious obscure pick. It feels clever until everyone picks it.' },
-  30: { name: 'District', color: '#7e9eff', icon: 'flag', emoji: '🔷', detail: 'A solid pick from the field.' },
-  60: { name: 'Regional', color: '#59edef', icon: 'ring', emoji: '💠', detail: 'A rare answer that gets the arena going.' },
-  85: { name: 'Worlds', color: '#d39cff', icon: 'gear', emoji: '🟪', detail: 'A deep cut worthy of the Championship field.' },
-  100: { name: 'One in a FIRST-illion', color: '#ffda71', icon: 'star', emoji: '🌟', detail: 'The rarest pick on this board.' },
+  0: { name: tierNames[0], color: '#9db3ce', icon: 'stop', emoji: '⬛', detail: 'The clock ran out before you locked in an answer.' },
+  10: { name: tierNames[10], color: '#87caff', icon: 'crate', emoji: '🟦', detail: 'The first answer most players think of.' },
+  15: { name: tierNames[15], color: '#ffb254', icon: 'bolt', emoji: '🟧', detail: 'The obvious obscure pick. It feels clever until everyone picks it.' },
+  30: { name: tierNames[30], color: '#7e9eff', icon: 'flag', emoji: '🔷', detail: 'A solid pick from the field.' },
+  60: { name: tierNames[60], color: '#59edef', icon: 'ring', emoji: '💠', detail: 'A rare answer that gets the arena going.' },
+  85: { name: tierNames[85], color: '#d39cff', icon: 'gear', emoji: '🟪', detail: 'A deep cut worthy of the Championship field.' },
+  100: { name: tierNames[100], color: '#ffda71', icon: 'star', emoji: '🌟', detail: 'The rarest pick on this board.' },
 } as const
 
 export const tierScores = [0, ...answerScores] as const
@@ -28,16 +29,28 @@ export type Result = {
   timedOut: boolean
 }
 
-const normalize = (value: string) => value.toLowerCase().normalize('NFKD')
-  .replace(/\bc\+\+/g, 'cplusplus')
-  .replace(/\p{M}/gu, '').replace(/[^a-z0-9]/g, '')
+const normalize = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const answerLookups = new WeakMap<Prompt, Map<string, Answer>>()
+
+function getAnswerLookup(prompt: Prompt) {
+  const cached = answerLookups.get(prompt)
+  if (cached) return cached
+
+  const lookup = new Map<string, Answer>()
+  for (const answer of prompt.answers) {
+    for (const spelling of [answer.label, ...answer.aliases]) {
+      const key = normalize(spelling)
+      if (key && !lookup.has(key)) lookup.set(key, answer)
+    }
+  }
+  answerLookups.set(prompt, lookup)
+  return lookup
+}
 
 export function scoreAnswer(prompt: Prompt, submitted: string, timedOut = false): Result {
   const key = normalize(submitted)
-  const match = key && !timedOut && prompt.answers.find((entry) =>
-    [entry.label, ...entry.aliases].some((value) => normalize(value) === key),
-  )
-  return { submitted, matched: match ? match.label : undefined, points: match ? match.points : 0, timedOut }
+  const match = !timedOut && key ? getAnswerLookup(prompt).get(key) : undefined
+  return { submitted, matched: match?.label, points: match?.points ?? 0, timedOut }
 }
 
 function editDistance(input: string, candidate: string) {
@@ -59,23 +72,27 @@ function editDistance(input: string, candidate: string) {
 
 function suggestAnswer(prompt: Prompt, submitted: string) {
   const input = normalize(submitted)
-  if (input.length < 3 || !/[a-z]/.test(input)) return undefined
+  if (input.length < 3 || !/\p{L}/u.test(input)) return undefined
 
-  const candidates = prompt.answers.map(({ label, aliases }) => {
-    const distance = Math.min(...[label, ...aliases].map((spelling) => {
-      const candidate = normalize(spelling)
-      const length = Math.max(input.length, candidate.length)
-      const shortSwap = input.length === 3 && candidate.length === 3 && [...input].sort().join('') === [...candidate].sort().join('')
-      const budget = length >= 10 ? 2 : length >= 4 || shortSwap ? 1 : 0
-      if (!budget || candidate.length < 3 || Math.abs(input.length - candidate.length) > budget) return Infinity
-      const edits = editDistance(input, candidate)
-      return edits <= budget ? edits : Infinity
-    }))
-    return { label, distance }
-  }).sort((a, b) => a.distance - b.distance)
-
-  const [best, second] = candidates
-  return best && best.distance < (second?.distance ?? Infinity) ? best.label : undefined
+  let best: Answer | undefined
+  let bestDistance = Infinity
+  let tied = false
+  for (const [candidate, answer] of getAnswerLookup(prompt)) {
+    const length = Math.max(input.length, candidate.length)
+    const shortSwap = length === 3 && input.length === candidate.length && [...input].sort().join('') === [...candidate].sort().join('')
+    const budget = length >= 10 ? 2 : length >= 4 || shortSwap ? 1 : 0
+    if (!budget || candidate.length < 3 || Math.abs(input.length - candidate.length) > budget) continue
+    const edits = editDistance(input, candidate)
+    if (edits > budget) continue
+    if (edits < bestDistance) {
+      best = answer
+      bestDistance = edits
+      tied = false
+    } else if (edits === bestDistance && best !== answer) {
+      tied = true
+    }
+  }
+  return tied ? undefined : best?.label
 }
 
 export function getTotal(results: Result[]) {
