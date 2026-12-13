@@ -11,6 +11,8 @@ npm ci
 npm run dev
 ```
 
+Open `/admin` to browse the question bank, preview the upcoming builds, and read feedback. Set the server-only variables below in `.env.local` for local sign-in. Local submissions and read status are stored in `.first-illion/feedback.sqlite`.
+
 ## Deploy
 
 Set these build-time values through your host or in a local `.env.local` file.
@@ -20,9 +22,16 @@ Set these build-time values through your host or in a local `.env.local` file.
 | `VITE_SITE_URL` | The final public HTTPS URL, including any subdirectory. This supplies the link in copied results and the absolute URLs in social previews. |
 | `VITE_FIRST_BUILD_DATE` | The Eastern calendar date for Build #001 in `YYYY-MM-DD` format. The default is `2026-12-11`. Keep the chosen date after launch to preserve build numbers. |
 
-Use `npm ci` to install dependencies and `npm run build` to produce the site. Publish `dist/` to an HTTPS static host. `npm run preview` serves that build locally. [Vite static deployment guide](https://vite.dev/guide/static-deploy.html)
+The game, admin page, and feedback API deploy together from this repository as a Vite project on Vercel. Connect an Upstash Redis database to the project to store feedback across deployments and devices. Set these server-side environment variables for the target deployment. [Upstash Redis integration for Vercel](https://upstash.com/docs/redis/howto/vercelintegration)
 
-Set the host to revalidate `index.html` and cache the fingerprinted files in `assets/` for a year with `immutable`. The site serves from one URL, including when hosted in a subdirectory. Progress in the open tab survives a refresh, and the latest completed result is saved in the browser. The static site serves every player without a game server.
+| Setting | Value |
+| --- | --- |
+| `ADMIN_PASSWORD` | The password to use for `/admin`. |
+| `ADMIN_SESSION_SECRET` | A random secret of at least 32 characters. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. |
+| `UPSTASH_REDIS_REST_URL` | The REST URL provided by the Upstash integration. |
+| `UPSTASH_REDIS_REST_TOKEN` | The read/write REST token provided by the Upstash integration. |
+
+Use `npm ci` and `npm run build` to produce the frontend. `npm run preview` serves that build with the local SQLite API. For shared feedback, deploy the repository so Vercel includes the functions under `api/`.
 
 ## Publish more daily boards
 

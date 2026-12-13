@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type HtmlTagDescriptor } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { localFeedback } from './server/local-feedback.js'
 
 function shareMetadata(value: string | undefined): HtmlTagDescriptor[] {
   if (!value?.trim()) return []
@@ -39,6 +40,12 @@ export default defineConfig(({ mode }) => {
   const tags = shareMetadata(env.VITE_SITE_URL)
   return {
     base: './',
-    plugins: [react(), tailwindcss(), { name: 'first-illion-share', transformIndexHtml: () => tags }],
+    build: { rolldownOptions: { input: ['index.html', 'admin/index.html'] } },
+    plugins: [
+      react(),
+      tailwindcss(),
+      localFeedback(loadEnv(mode, '.', ['ADMIN_PASSWORD', 'ADMIN_SESSION_SECRET'])),
+      { name: 'first-illion-share', transformIndexHtml: (_, context) => context.path === '/index.html' ? tags : [] },
+    ],
   }
 })

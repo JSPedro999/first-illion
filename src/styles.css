@@ -249,7 +249,7 @@ svg { display: block; shape-rendering: crispEdges; image-rendering: pixelated; }
 .result-animation[data-points='100'] { --arena-dark: #120f24; --arena-wash: #de842b; --arena-beam: #ffe79d; --arena-tone: #403044; --arena-grade: .77; --beam-strength: .74; --fan-jump: -13px; }
 .result-animation[data-points='100'][data-crowd='waiting'] { --arena-grade: 1; --beam-strength: .33; }
 .result-animation[data-points='100'][data-locked='true'] { --arena-grade: .51; --beam-strength: .85; }
-.field-navigation { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(17px, env(safe-area-inset-left)); z-index: 2; }
+.field-navigation { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(17px, env(safe-area-inset-left)); z-index: 2; display: flex; gap: 8px; }
 .arena-scoreboard {
   position: relative;
   z-index: 1;
@@ -370,6 +370,15 @@ svg { display: block; shape-rendering: crispEdges; image-rendering: pixelated; }
 .icon-button:hover { background: #234673; }
 .icon-button svg { width: 14px; height: 14px; }
 .pixel-dialog p { font-size: 21px; line-height: 1.04; }
+.feedback-form { display: grid; gap: 14px; }
+.feedback-form fieldset { display: grid; min-width: 0; gap: 14px; }
+.feedback-field { display: grid; gap: 5px; min-width: 0; color: var(--ice); }
+.feedback-field :is(select, textarea) { color: #edf7ff; background: #0a2041; border: 1px solid #6397bb; padding: 8px 9px; width: 100%; font-size: 20px; line-height: 1.1; }
+.feedback-field select { min-height: 39px; }
+.feedback-field textarea { min-height: 88px; resize: vertical; }
+.feedback-field textarea::placeholder { color: #a1b9d3; }
+.feedback-field select:focus-visible { outline: 2px dashed #fff4bf; outline-offset: 3px; }
+.feedback-error { color: #ffbdc9; }
 .tier-guide { list-style: none; margin: 13px 0 12px; padding: 0; }
 .tier-guide li { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 31px; background: #0a2141; padding: 3px 9px; font-size: 20px; line-height: 1.02; }
 .tier-guide li + li { margin-top: 2px; }

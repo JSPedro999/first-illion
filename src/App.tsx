@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { AnimatePresence, motion, MotionConfig, useIsPresent, useReducedMotion, type Variants } from 'framer-motion'
+import { FeedbackDialog, type FeedbackContext } from './FeedbackDialog'
 import { RebuiltArena, RoundField } from './RoundAnimation'
 import { BlueprintSky, HexDivider, PixelIcon, Wordmark } from './PixelArt'
 import { getDailyBuild, getNextBuildMidnight } from './data/dailyBuild'
@@ -220,6 +221,7 @@ function Sparks({ gold }: { gold: boolean }) {
 }
 
 function Reveal({ state, onNext, onReplay }: { state: Extract<GameState, { screen: 'reveal' }>; onNext: () => void; onReplay: () => void }) {
+  const present = useIsPresent()
   const result = state.results[state.round]
   const tier = tiers[result.points]
   const board = state.day.prompts[state.round].answers
@@ -228,6 +230,22 @@ function Reveal({ state, onNext, onReplay }: { state: Extract<GameState, { scree
   const focus = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => { focus.current?.focus({ preventScroll: true }) }, [])
+
+  useEffect(() => {
+    if (!present) return
+
+    function handleEnter(event: KeyboardEvent) {
+      if (event.key !== 'Enter' || event.repeat || event.isComposing || event.defaultPrevented) return
+      if (document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest('button, a[href], input, select, textarea, [contenteditable]')) return
+
+      event.preventDefault()
+      onNext()
+    }
+
+    window.addEventListener('keydown', handleEnter)
+    return () => window.removeEventListener('keydown', handleEnter)
+  }, [onNext, present])
 
   return (
     <main className="match-screen reveal-screen">
@@ -249,7 +267,7 @@ function Reveal({ state, onNext, onReplay }: { state: Extract<GameState, { scree
       </div>
       <div className="reveal-actions">
         <button type="button" className="pixel-button secondary" onClick={onReplay}>REPLAY FIELD <PixelIcon name="play" /></button>
-        <button type="button" className="pixel-button primary" onClick={onNext}>{state.round < ROUND_COUNT - 1 ? 'NEXT PROMPT' : 'VIEW RECAP'} <PixelIcon name="play" /></button>
+        <button type="button" className="pixel-button primary" onClick={onNext} aria-keyshortcuts="Enter">{state.round < ROUND_COUNT - 1 ? 'NEXT PROMPT' : 'VIEW RECAP'} <PixelIcon name="play" /></button>
       </div>
     </main>
   )
@@ -356,6 +374,7 @@ function useTodayBuild() {
 export default function App() {
   const [state, dispatch] = useReducer(gameReducer, undefined, loadGame)
   const [showHelp, setShowHelp] = useState(false)
+  const [feedback, setFeedback] = useState<FeedbackContext>()
   const today = useTodayBuild()
   const total = getTotal(state.results)
   const stage = getArenaStage(total)
@@ -381,7 +400,21 @@ export default function App() {
     document.getElementById('daily-build-action')?.focus({ preventScroll: true })
   }
 
+  function openFeedback() {
+    if (state.screen === 'home') {
+      setFeedback({ build: today.number, prompts: [] })
+      return
+    }
+    const round = state.screen === 'recap' ? undefined : state.round
+    setFeedback({
+      build: state.day.number,
+      prompts: round === undefined ? state.day.prompts : state.day.prompts.slice(0, round + 1),
+      promptId: round === undefined ? undefined : state.day.prompts[round].id,
+    })
+  }
+
   const homeButton = <button type="button" className="frame-home micro" onClick={goHome}><PixelIcon name="home" /> HOME</button>
+  const feedbackButton = <button type="button" className="frame-home micro" aria-haspopup="dialog" onClick={openFeedback}>Feedback</button>
 
   return (
     <MotionConfig reducedMotion="user">
@@ -389,7 +422,7 @@ export default function App() {
         <AnimatePresence initial={false} custom={direction}>
           <GamePage key={fieldScreen ? 'field' : state.screen} direction={direction}>
             {fieldScreen ? <RoundField key={state.round} round={state.round} points={state.screen === 'round' ? null : state.results[state.round].points}
-              startingScore={state.screen === 'round' ? total : total - state.results[state.round].points} compact={compact} stage={stage} onFinish={finishAnimation} navigation={homeButton}>
+              startingScore={state.screen === 'round' ? total : total - state.results[state.round].points} compact={compact} stage={stage} onFinish={finishAnimation} navigation={<>{homeButton}{feedbackButton}</>}>
               {state.screen === 'round' && <Round key={state.deadline} state={state} onAnswer={answer} onEdit={() => dispatch({ type: 'edit' })} />}
             </RoundField> :
               <div className={`cabinet cabinet--${state.screen}`} data-stage={stage.key}>
@@ -397,6 +430,7 @@ export default function App() {
                 <div className="viewfinder" aria-hidden="true"><i /><i /><i /><i /></div>
                 <div className="frame-tools">
                   {state.screen !== 'home' && homeButton}
+                  {feedbackButton}
                   {state.screen === 'home' ? <span className="frame-sign micro"><span className="live-dot" /> DAILY BUILD #{today.number}</span>
                     : <span className="frame-sign micro" aria-live="polite"><span className="live-dot" /> {stage.name}</span>}
                 </div>
@@ -409,6 +443,7 @@ export default function App() {
         </AnimatePresence>
       </div>
       {showHelp && <HowToPlay onClose={() => setShowHelp(false)} />}
+      {feedback && <FeedbackDialog context={feedback} onClose={() => setFeedback(undefined)} />}
     </MotionConfig>
   )
 }
