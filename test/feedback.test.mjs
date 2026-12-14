@@ -5,7 +5,9 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createAdminApi, createFeedbackApi } from '../server/feedback-api.js'
 import { localFeedback } from '../server/local-feedback.js'
+import { redisFeedbackStore } from '../server/redis-feedback.js'
 
 const env = {
   ADMIN_PASSWORD: 'a password for automated tests',
@@ -137,4 +139,56 @@ test('admin sign-in limits repeated attempts', async (t) => {
   } finally {
     await server.close()
   }
+})
+
+test('production sign-in and feedback accept Vercel Marketplace Redis settings', async (t) => {
+  const url = 'https://marketplace-redis.example'
+  const token = 'marketplace-write-token'
+  const commands = []
+  t.mock.method(globalThis, 'fetch', async (address, options) => {
+    assert.equal(address, url)
+    assert.equal(options.headers.Authorization, `Bearer ${token}`)
+    const command = JSON.parse(options.body)
+    commands.push(command)
+    return Response.json({ result: 1 })
+  })
+  const options = {
+    env,
+    secure: true,
+    getClient: () => 'test-client',
+    getStore: () => redisFeedbackStore({
+      KV_REST_API_URL: url,
+      KV_REST_API_TOKEN: token,
+      UPSTASH_REDIS_REST_URL: 'https://incomplete-manual-setting.example',
+    }),
+  }
+  const origin = 'https://game.example'
+  const post = (path, data) => new Request(origin + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify(data),
+  })
+  const login = await createAdminApi(options)(post('/api/admin', { password: env.ADMIN_PASSWORD }))
+  assert.equal(login.status, 200)
+  assert.match(login.headers.get('set-cookie'), /^__Host-first-illion-admin=.*; Secure$/)
+  const submit = await createFeedbackApi(options)(post('/api/feedback', { type: 'other', message: 'Test report' }))
+  assert.equal(submit.status, 201)
+  assert.equal(commands.length, 3)
+  assert.equal(JSON.parse(commands[2].at(-2)).message, 'Test report')
+})
+
+test('production reports unconfigured admin and feedback services separately', async (t) => {
+  const log = t.mock.method(console, 'error', () => {})
+  const options = { env: {}, getClient: () => 'test-client', getStore: () => redisFeedbackStore({}) }
+  const admin = await createAdminApi(options)(new Request('https://game.example/api/admin'))
+  assert.equal(admin.status, 503)
+  assert.match((await admin.json()).error, /Admin sign-in/)
+  const feedback = await createFeedbackApi(options)(new Request('https://game.example/api/feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'other', message: 'Test report' }),
+  }))
+  assert.equal(feedback.status, 503)
+  assert.match((await feedback.json()).error, /Feedback storage/)
+  assert.equal(log.mock.callCount(), 2)
 })

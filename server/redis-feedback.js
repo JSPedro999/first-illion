@@ -1,3 +1,5 @@
+import { ServiceConfigurationError } from './feedback-api.js'
+
 const reports = 'first-illion:feedback:reports'
 const order = 'first-illion:feedback:order'
 const seen = 'first-illion:feedback:seen'
@@ -31,8 +33,16 @@ const countRequest = `
 `
 
 export function redisFeedbackStore(env) {
-  const { UPSTASH_REDIS_REST_URL: url, UPSTASH_REDIS_REST_TOKEN: token } = env
-  if (!url || !token) throw new Error('Feedback storage is not configured.')
+  const directUrl = env.UPSTASH_REDIS_REST_URL?.trim()
+  const directToken = env.UPSTASH_REDIS_REST_TOKEN?.trim()
+  const url = directUrl && directToken ? directUrl : env.KV_REST_API_URL?.trim()
+  const token = directUrl && directToken ? directToken : env.KV_REST_API_TOKEN?.trim()
+  if (!url || !token) {
+    throw new ServiceConfigurationError(
+      'Feedback storage is not configured for this deployment.',
+      'Connect Upstash Redis to this Vercel environment or set the Upstash REST URL and read/write token.',
+    )
+  }
 
   async function evaluate(script, keys, ...args) {
     const response = await fetch(url, {

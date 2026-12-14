@@ -13,6 +13,13 @@ class HttpError extends Error {
   }
 }
 
+export class ServiceConfigurationError extends Error {
+  constructor(message, details) {
+    super(message)
+    this.details = details
+  }
+}
+
 function json(data, status = 200, headers = {}) {
   return Response.json(data, {
     status,
@@ -72,6 +79,10 @@ async function handle(action) {
     return await action()
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status)
+    if (error instanceof ServiceConfigurationError) {
+      console.error('FIRST-ILLION configuration:', error.details)
+      return json({ error: error.message }, 503)
+    }
     console.error('FIRST-ILLION admin or feedback service unavailable', error.name)
     return json({ error: 'The service is temporarily unavailable. Please try again later.' }, 503)
   }
@@ -85,7 +96,12 @@ export function createAdminApi({ env, getStore, secure, getClient }) {
 
   return (request) => handle(async () => {
     const { ADMIN_PASSWORD: password, ADMIN_SESSION_SECRET: secret } = env
-    if (!password || !secret || secret.length < 32) throw new Error('Admin configuration is incomplete.')
+    if (!password || !secret || secret.length < 32) {
+      throw new ServiceConfigurationError(
+        'Admin sign-in is not configured for this deployment.',
+        'Set ADMIN_PASSWORD and an ADMIN_SESSION_SECRET of at least 32 characters.',
+      )
+    }
     const sign = (value) => createHmac('sha256', secret).update(hash(password)).update(value).digest('base64url')
     const expired = () => json({ error: 'Sign in to continue.' }, 401)
     const url = new URL(request.url)
